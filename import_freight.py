@@ -49,6 +49,7 @@ def parse_zt_bill(path: str) -> list[dict]:
 
     # 找明细 sheet（表头含「运单号」的那个）
     target_sheet = None
+    target_header = None
     for name in z.namelist():
         if re.match(r"xl/worksheets/sheet\d+\.xml$", name):
             xml = z.read(name).decode("utf-8")
@@ -56,31 +57,50 @@ def parse_zt_bill(path: str) -> list[dict]:
             first_row = re.search(r"<row[^>]*>(.*?)</row>", xml, re.DOTALL)
             if first_row and "运单号" in _row_to_header(first_row.group(1), shared):
                 target_sheet = xml
+                target_header = first_row.group(1)
                 break
 
     if target_sheet is None:
         raise ValueError("未找到含「运单号」的明细 sheet")
 
+    # 按表头列名动态定位列（找不到回退固定列字母，兼容旧账单格式）
+    cmap = _header_map(target_header, shared)
+
+    def C(*names, fallback):
+        v = _pick(cmap, *names)
+        return v or fallback
+
+    col_date = C("账单日期", "日期", fallback="A")
+    col_track = C("运单号", fallback="B")
+    col_account = C("结算对象", "面单账号名称", fallback="C")
+    col_prov = C("目的地省", "收件省", fallback="E")
+    col_city = C("目的地市", "收件市", fallback="F")
+    col_weight = C("结算重量", "计费重量", "重量", fallback="G")
+    col_freight = C("快递费", "运费", fallback="H")
+    col_bill = C("面单费", fallback="I")
+    col_extra = C("附加费", fallback="J")
+    col_total = C("应结金额", "结算金额", "应付金额", fallback="K")
+
     rows = re.findall(r"<row[^>]*>(.*?)</row>", target_sheet, re.DOTALL)
     result = []
     for row in rows[1:]:
         d = _parse_row(row, shared)
-        tn = (d.get("B") or "").strip()
+        tn = ((d.get(col_track) or "") if col_track else "").strip()
         # 运单号须为数字串（过滤空行/合计行）
         if not tn or not re.fullmatch(r"\d+", tn):
             continue
         result.append({
             "tracking_no": tn,
-            "account_name": (d.get("C") or "").strip(),
+            "account_name": ((d.get(col_account) or "") if col_account else "").strip(),
             "courier": DEFAULT_COURIER,
-            "ship_date": _excel_date(d.get("A", "")),
-            "province": (d.get("E") or "").strip(),
-            "city": (d.get("F") or "").strip(),
-            "weight": _to_float(d.get("G")),
-            "freight_cost": _to_float(d.get("H")),
-            "bill_fee": _to_float(d.get("I")),
-            "extra_fee": _to_float(d.get("J")),
-            "total": _to_float(d.get("K")),
+            "ship_date": _excel_date(d.get(col_date, "") if col_date else ""),
+            "province": ((d.get(col_prov) or "") if col_prov else "").strip(),
+            "city": ((d.get(col_city) or "") if col_city else "").strip(),
+            "weight": _to_float(d.get(col_weight)) if col_weight else None,
+            "freight_cost": _to_float(d.get(col_freight)) if col_freight else None,
+            "bill_fee": _to_float(d.get(col_bill)) if col_bill else None,
+            "extra_fee": _to_float(d.get(col_extra)) if col_extra else None,
+            "total": _to_float(d.get(col_total)) if col_total else None,
         })
     return result
 
@@ -92,6 +112,29 @@ def _row_to_header(row_xml: str, shared: list[str]) -> str:
         v = _cell_value(t, body, shared)
         parts.append(v)
     return "|".join(parts)
+
+
+def _header_map(row_xml: str, shared: list[str]) -> dict:
+    """解析表头 → {列名: 列字母} 映射（用于按列名动态取值，防账单列序变动）。"""
+    m = {}
+    for ref, t, body in _iter_cells(row_xml):
+        col = re.match(r"([A-Z]+)", ref).group(1)
+        v = (_cell_value(t, body, shared) or "").strip()
+        if v:
+            m[v] = col
+    return m
+
+
+def _pick(col_map: dict, *names: str):
+    """按候选列名取列字母（第一个命中的），支持模糊包含匹配。"""
+    for n in names:
+        if n in col_map:
+            return col_map[n]
+    for n in names:
+        for k, v in col_map.items():
+            if n in k:
+                return v
+    return None
 
 
 def _parse_row(row_xml: str, shared: list[str]) -> dict:

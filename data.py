@@ -2469,9 +2469,33 @@ def _extract_sku_pairs(body_text: str):
     用「库存N…」行作强锚点，往前推 2 行取 SKU 名、推 1 行取价格。
     task_557 教训：衣柜 24 SKU（实色+茶透同价），AI 归纳把茶透误判重复只留 12 个实色，
     且丢 SKU 后 previewImages 图索引也跟着错位（sku_5 茶透图错配给斜角65实色）。
+    #2940 教训：未登录时价格元素 display:none → innerText 无「¥价格」行，三行结构提取不到；
+    但 scrape.js 列表式抓价（textContent）能拿到分档价，拼成「SKU价格明细：名=价元(库存N)；…」字段。
+    同价不同名 SKU（复古色/原木色都 4.8 元）必须靠这个字段确定性提取，
+    否则 AI 归成「默认」单 SKU 丢颜色维度。
     """
     import re
     pairs = []
+    # 优先解析 scrape.js 拼的「SKU价格明细：名=价元(库存N)；名=价元(库存N)」结构化字段
+    _m = re.search(r'SKU价格明细：([^\n]*)', body_text or "")
+    if _m:
+        for _seg in _m.group(1).split('；'):
+            _seg = _seg.strip()
+            if not _seg or '=' not in _seg:
+                continue
+            _name, _, _rest = _seg.partition('=')
+            _name = _name.strip()
+            _pm = re.match(r'^([\d.]+)元', _rest.strip())
+            if not _pm:
+                continue
+            try:
+                _price = float(_pm.group(1))
+            except ValueError:
+                continue
+            if _name and _price > 0:
+                pairs.append((_name, _price))
+        if pairs:
+            return pairs
     lines = [l.strip() for l in (body_text or "").split("\n")]
     for i in range(2, len(lines)):
         if not re.match(r"^库存\d+", lines[i]):
@@ -2679,6 +2703,33 @@ def ai_generate_publish_config(product: dict, pricing: dict = None, shop_name: s
             # priceBySpec2 只给 cost，pdd/danmai 由下方统一定价逻辑计算
             cfg["priceBySpec2"] = {_n: {"cost": _p} for _n, _p in _det_skus}
             _det_sku_note = f"SKU 已按页面完整提取 {len(_det_skus)} 个（AI 归纳 {len(_ai_spec1_vals)} 个）"
+    # 重量维度检测：SKU 值含重量单位（KG/公斤/克/斤/磅/总重）→ 规格类型改「重量」。
+    # 哑铃等健身器材类目默认规格类型是「重量」，AI/确定性提取硬编码「款式」会被拼多多提交时
+    # 清空规格 → 进草稿 draft（#2914 实测：哑铃 12 规格全填对但提交后草稿里规格 0/2）。
+    import re as _re_weight
+    for _s in (cfg.get("specs") or []):
+        _vals = [str(_v) for _v in (_s.get("values") or [])]
+        if len(_vals) >= 2:
+            _hit = sum(1 for _v in _vals if _re_weight.search(r"[Kk][Gg]|公斤|[克斤磅两]|总重|重量", _v))
+            if _hit >= len(_vals) * 0.8:
+                _s["type"] = "重量"
+    # SKU 值特殊字符过滤：拼多多规格值不允许 | 等特殊字符（#2916 实测提交报「SKU 存在特殊字符 |」）。
+    # 1688 SKU 名偶含「颜色：红|蓝」式分隔符，AI/确定性提取原样带进 values，拼多多校验拦截。
+    # 统一删除 |，并同步清洗 priceBySpec2 的 key（否则价格映射 key 对不上清洗后的值）。
+    _pb_raw = cfg.get("priceBySpec2") or {}
+    _pb_clean = {}
+    for _s in (cfg.get("specs") or []):
+        _clean_vals = []
+        for _v in (_s.get("values") or []):
+            _cv = str(_v).replace("|", "").strip()
+            if _cv and _cv not in _clean_vals:
+                _clean_vals.append(_cv)
+        _s["values"] = _clean_vals
+    for _k, _v in _pb_raw.items():
+        _ck = str(_k).replace("|", "").strip()
+        if _ck:
+            _pb_clean[_ck] = _v
+    cfg["priceBySpec2"] = _pb_clean
     # previewImages：优先用 SKU 图（scrape 抓的 skuImages，已跳过主图），
     # 无 SKU 图时回退到主图顺序匹配（第 N 个值 → 第 N 张主图）。
     # task_553 教训：把主图+SKU图混在一起按 DOM 顺序配，前几张主图占了 SKU 图位置。
@@ -2723,10 +2774,20 @@ def ai_generate_publish_config(product: dict, pricing: dict = None, shop_name: s
     if not cfg.get("stock"):
         cfg["stock"] = 500
 
+    # SKU 价格分档校验（#2925 炫彩哑铃教训）：多规格但所有 cost 完全相同 → 疑似只抓到「起价」未分档，
+    # 上架后会出现「不同规格同一价格」。告警提醒人工核对，避免错误价格上架。
+    _same_price_warn = ""
+    if len(new_pb) > 1:
+        _cost_vals = {round(float(v.get("cost", 0)), 2) for v in new_pb.values()}
+        if len(_cost_vals) == 1:
+            _same_price_warn = f"⚠️ {len(new_pb)} 个规格进价完全相同（{_cost_vals.pop()}元），疑似未抓取分档价，建议人工核对"
+
     # SKU 复杂度预警
     warning = _trim_note
     if _det_sku_note:
         warning = (warning + "；" if warning else "") + _det_sku_note
+    if _same_price_warn:
+        warning = (warning + "；" if warning else "") + _same_price_warn
     specs = cfg.get("specs", [])
     total_sku = 1
     for s in specs:

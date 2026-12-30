@@ -665,6 +665,12 @@ class Handler(BaseHTTPRequestHandler):
             stats = catalog.delete_shop(sid)
             return _json(self, {"ok": True, **stats})
 
+        if path.startswith("/api/catalog/shops/") and self.command == "POST" and path.endswith("/no-new-offer"):
+            sid = int(path.split("/")[-2])
+            flag = int((self._read_body() or {}).get("flag") or 0)
+            ok = catalog.set_shop_no_new_offer(sid, flag)
+            return _json(self, {"ok": ok, "no_new_offer": 1 if flag else 0}, 200 if ok else 404)
+
         if path == "/api/catalog/products" and self.command == "GET":
             shop_id = qs.get("shop_id", [None])[0]
             q = qs.get("q", [None])[0]
@@ -1156,6 +1162,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == "/api/catalog/suppliers" and self.command == "GET":
             return _json(self, {"items": catalog.list_suppliers()})
+
+        if path.startswith("/api/catalog/suppliers/") and self.command == "POST" and path.endswith("/no-new-offer"):
+            sid = int(path.split("/")[-2])
+            flag = int((self._read_body() or {}).get("flag") or 0)
+            ok = catalog.set_supplier_no_new_offer(sid, flag)
+            return _json(self, {"ok": ok, "no_new_offer": 1 if flag else 0}, 200 if ok else 404)
 
         if path == "/api/catalog/supplier-products" and self.command == "GET":
             supplier_id = qs.get("supplier_id", [""])[0]
@@ -2768,6 +2780,10 @@ def _normalize_publish_images(outdir_wsl: str) -> int:
             elif w < 480:
                 ratio = 480 / w
             nw, nh = round(w * ratio), round(h * ratio)
+            if nh < 480:
+                # 拼多多主图要求宽高都 ≥480，高 <480 会被 React 静默拒绝并拖垮整批上传（#2913 盆底肌训练器实测：480x424 主图致整批 0 张）
+                r_min = 480 / nh
+                nw, nh = round(nw * r_min), 480
             if nh > 1500:
                 r2 = 1500 / nh
                 nw, nh = round(nw * r2), round(nh * r2)
@@ -3361,6 +3377,30 @@ def _truncate_sku(cfg: dict, limit: int) -> dict:
                     specs[0]["values"] = kept1
                     pv = new.get("previewImages") or {}
                     new["previewImages"] = {k: v for k, v in pv.items() if k in kept1}
+    # 【#2911 修复】减半后 2 维规格中某维度只剩 1 值 → 降维成 1 维。
+    # 拼多多发布页 2 维规格是「纵向排列」（值数相加）而非笛卡尔积（值数相乘），
+    # 1 值维度会在页面残留空规格槽位、生成多余空 SKU 行，导致 publish.js 按笛卡尔积
+    # 算的行数与页面实际行数错位，提交被拦「请输入第N行规格的库存」（task_2406 遗留 + #2911 实测）。
+    # 降维：去掉 1 值维度，只保留多值维度作 1 维（价格/预览图按保留维度的值重映射）。
+    if len(specs) >= 2:
+        _v1 = specs[0].get("values") or []
+        _v2 = specs[1].get("values") or []
+        if len(_v1) == 1 and len(_v2) > 1:
+            # spec1（款式/主规格）只剩 1 值，冗余 → 降维成 spec2 单维；
+            # previewImages 原按 spec1 值存，改为按 spec2 值存（全用该 spec1 图）
+            _only_v1 = _v1[0]
+            _pv = new.get("previewImages") or {}
+            _img = _pv.get(_only_v1) or (new.get("images") or [None])[0]
+            new["previewImages"] = {v: _img for v in _v2}
+            new["specs"] = [specs[1]]
+        elif len(_v2) == 1 and len(_v1) > 1:
+            # spec2（尺寸/颜色）只剩 1 值，冗余 → 降维成 spec1 单维；
+            # priceBySpec2 原按 spec2 值存，改为按 spec1 值存（全用该 spec2 价）
+            _only_v2 = _v2[0]
+            _pb = new.get("priceBySpec2") or {}
+            _price = _pb.get(_only_v2) or {"cost": 0, "pdd": 0, "danmai": 0}
+            new["priceBySpec2"] = {v: _price for v in _v1}
+            new["specs"] = [specs[0]]
     return new
 
 
@@ -3492,7 +3532,30 @@ def _autopublish_bg(task_id: int, pricing: dict = None):
         if _shared_win and _cached_fresh:
             _shared_wsl = _shared_win.replace("C:\\", "/mnt/c/").replace("\\", "/")
             _cached_imgs = _glob.glob(os.path.join(_shared_wsl, "*.jpg")) if os.path.isdir(_shared_wsl) else []
-            if _cached_imgs and (_cached or {}).get("product_json"):
+            # #2925/2926 教训：缓存 bodyText 若「重量多规格但 SKU 价格明细只有 1 条」，说明上次抓价是错的
+            # （列表式误抓「颜色」起价），必须强制重新采集（点选式兜底抓真实分档价），否则复用错误价格。
+            _cache_price_bad = False
+            try:
+                import re as _re
+                _cached_bt = (json.loads((_cached or {}).get("product_json") or "{}") or {}).get("bodyText") or ""
+                _wm = _re.search(r'重量[\s\S]{0,300}?公斤[、,]\s*[^\n]*公斤', _cached_bt) is not None
+                _skus = _re.search(r'SKU价格明细：([^\n]*)', _cached_bt)
+                _sku_cnt = len([s for s in (_skus.group(1) if _skus else '').split('；') if s.strip()])
+                _cache_price_bad = _wm and _sku_cnt <= 1
+                # #2939 衣架教训：缓存 bodyText 无「SKU价格明细」但有多规格（多个「库存N」），
+                # 说明上次抓价失败（列表式过滤 bug / 未登录拿不到分档价），复用会导致所有 SKU 同价，
+                # 必须强制重新采集，用修复后的 scrape 抓真实分档价。
+                _stock_cnt = len(_re.findall(r'库存\d+', _cached_bt))
+                _cache_no_sku_detail = (not _skus) and _stock_cnt >= 2
+            except Exception:
+                _cache_price_bad = False
+                _cache_no_sku_detail = False
+            if _cache_price_bad or _cache_no_sku_detail:
+                _why = "重量多规格但价格明细仅1条" if _cache_price_bad else f"无SKU价格明细但有多规格({_stock_cnt}个库存档)"
+                catalog.append_autopublish_log(task_id, "scrape", "done",
+                                               f"⚠️ 缓存价格可疑（{_why}），强制重新采集（offer {_oid}）")
+                _reused = False
+            elif _cached_imgs and (_cached or {}).get("product_json"):
                 try:
                     import shutil as _shutil
                     with open(os.path.join(outdir_wsl, "product.json"), "w", encoding="utf-8") as _f:
@@ -3610,8 +3673,32 @@ def _autopublish_bg(task_id: int, pricing: dict = None):
                 with open(_ai_cfg_path, encoding="utf-8") as _f:
                     _cached_cfg = json.load(_f)
                 if isinstance(_cached_cfg, dict) and _cached_cfg.get("title"):
-                    cfg = _cached_cfg
-                    _ai_reused = True
+                    # 治本1：旧缓存可能因「主图当时抓空」而 images 为空；
+                    # 若当前 product 已有主图，强制重新生成（复用空主图配置会导致 publish 上传 0 张、未跳转发布页）
+                    # 治本2（#2925/2926）：多规格但 cost 全相同 → 缓存价格未分档，强制重新生成（复用错误价格会导致「不同规格同一价格」）
+                    # 治本3（#2940）：旧缓存是「默认」单 SKU（AI 之前丢同价变体），但确定性提取能拿到更多 SKU → 强制重新生成
+                    _pb = _cached_cfg.get("priceBySpec2") or {}
+                    _costs = {round(float(v.get("cost", 0)), 2) for v in _pb.values()
+                              if isinstance(v, dict) and (v.get("cost") or 0) > 0}
+                    _same_price = len(_pb) > 1 and len(_costs) == 1
+                    _det_sku_cnt = len(data._extract_sku_pairs(product.get("bodyText") or ""))
+                    _lost_skus = _det_sku_cnt > len(_pb)
+                    if _lost_skus:
+                        cfg = None
+                        _ai_reused = False
+                        catalog.append_autopublish_log(task_id, "ai", "done",
+                                                       f"⚠️ 缓存配置 SKU 数({len(_pb)}) < 确定性提取({_det_sku_cnt})，强制重新生成")
+                    elif _same_price:
+                        cfg = None
+                        _ai_reused = False
+                        catalog.append_autopublish_log(task_id, "ai", "done",
+                                                       f"⚠️ 缓存配置价格未分档（{len(_pb)}规格同价），强制重新生成")
+                    elif (not (_cached_cfg.get("images") or [])) and (product.get("images") or []):
+                        cfg = None
+                        _ai_reused = False
+                    else:
+                        cfg = _cached_cfg
+                        _ai_reused = True
             except Exception:
                 cfg = None
     if _ai_reused:
@@ -4023,7 +4110,7 @@ def _taobao_publish(config_wsl: str, task_id: int, shop_id: int, pricing: dict =
 
 def _newoffer_collect_all() -> dict:
     """采集所有有 1688 前缀的供应商新品（供定时调度调用），返回 {inserted, skipped, results}。"""
-    sups = [s for s in catalog.list_suppliers() if (s.get("prefix") or "").strip()]
+    sups = [s for s in catalog.list_suppliers() if (s.get("prefix") or "").strip() and not s.get("no_new_offer")]
     outdir_win = "C:\\tmp\\pdd-publish\\newoffer"
     outdir_wsl = "/mnt/c/tmp/pdd-publish/newoffer"
     os.makedirs(outdir_wsl, exist_ok=True)

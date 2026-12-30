@@ -169,15 +169,40 @@ function readJpegSize(filePath){
     for(const e of leaves){
       const parentText=(e.parentElement?(e.parentElement.textContent||''):'').replace(/\\s+/g,'');
       const price=(e.textContent||'').trim().replace('¥','');
-      const m=parentText.match(/^(.{2,30}?)¥[\\d.]+(?:库存(\\d+))?/);
-      if(m && m[1] && !seen.has(m[1]) && /寸|款|色|尺|型|号/.test(m[1])){
+      // #2939 衣架教训：SKU 名（【10个装】米白、【20个装】牛油果绿）不含「寸款色尺型号」任意字，
+      // 旧过滤 /寸|款|色|尺|型|号/ 会把这类正常分档 SKU 全过滤掉，导致所有 SKU 同价（误用起价 8.8）。
+      // 修正：不要求 SKU 名含特定字，改要求「SKU名¥价格库存N」结构完整（有库存佐证）——起价「¥8.8起」无库存自然被过滤。
+      const m=parentText.match(/^(.{2,60}?)¥[\\d.]+库存(\\d+)/);
+      if(m && m[1] && !seen.has(m[1])){
         seen.add(m[1]);
-        arr.push(m[1]+'='+price+'元'+(m[2]?('(库存'+m[2]+')'):''));
+        arr.push(m[1]+'='+price+'元(库存'+m[2]+')');
       }
     }
     return arr.join('；');
   })()`);
-  if(skuPriceText){ text += '\nSKU价格明细：' + skuPriceText; }
+  // #2925 炫彩哑铃教训：列表式抓价把「颜色」维度唯一值（如「炫彩款」含「款」字）误当 SKU 价格，
+  // 而真正的「重量」维度多规格（10公斤/15公斤/...）是点选式价格，列表式抓不到分档价。
+  // 检测 bodyText 里「重量」字段是否有多个「公斤」值，有则强制走点选式兜底（逐个点选读真实分档价）。
+  const _weightMulti = /重量[\s\S]{0,300}?公斤[、,]\s*[^\n]*公斤/.test(text || '');
+  if(skuPriceText && !_weightMulti){
+    text += '\nSKU价格明细：' + skuPriceText;
+  } else {
+    // #2914 哑铃教训：1688 部分商品（KG/重量类）SKU 价格是「点选式」——默认只显示当前选中 SKU 的价格，
+    // 列表式抓不到（且过滤条件 /寸|款|色|尺|型|号/ 不匹配 KG 类 SKU 名），必须点选每个 label-name 读价格。
+    // Node 侧循环（不用页面侧 async + scrollIntoView，避免 SKU 切换重渲染中断循环、价格停在中途）。
+    const _labels = await ev(c, `[...document.querySelectorAll('span.label-name')].map(e=>(e.textContent||'').trim()).filter(t=>t)`);
+    const _skuArr = [];
+    for(const _name of (_labels || [])){
+      await ev(c, `(()=>{const el=[...document.querySelectorAll('span.label-name')].find(e=>(e.textContent||'').trim()===${JSON.stringify(_name)});if(el){el.click();return 1;}return 0;})()`);
+      await sleep(700);
+      const _price = await ev(c, `(()=>{const el=[...document.querySelectorAll('*')].find(e=>e.children.length===0&&/^¥[\\d.]+$/.test((e.textContent||'').trim())&&((e.parentElement?(e.parentElement.textContent||''):'')).includes('库存'));if(el){const p=(el.textContent||'').trim().replace('¥','');const pt=(el.parentElement.textContent||'').replace(/\\s+/g,'');const st=pt.match(/库存(\\d+)/);return p+'|'+(st?st[1]:'');}return '';})()`);
+      if(_price){
+        const _pp = _price.split('|');
+        _skuArr.push(_name+'='+_pp[0]+'元'+(_pp[1]?('(库存'+_pp[1]+')'):''));
+      }
+    }
+    if(_skuArr.length){ text += '\nSKU价格明细：' + _skuArr.join('；'); }
+  }
 
   // 5. 滚动触发主图/SKU图懒加载
   for(let _s=0;_s<5;_s++){
@@ -226,7 +251,9 @@ function readJpegSize(filePath){
   })()`);
   let mainUrls=[],skuUrls=[],detailUrls=[];
   try{const o=JSON.parse(imgsRaw||'{}');mainUrls=o.main||[];skuUrls=o.sku||[];detailUrls=(o.detail||[]).concat(shadowDetailUrls);}catch(e){}
-  const imgUrls=mainUrls;
+  // 主图兜底：1688 商品主图区若是「主图视频」（非 img 元素）则 gallery 抓空，
+  // 但 SKU 变体图（方图/横图）已抓到——用 SKU 大图前 10 张兜底当主图，避免「主图 0 张」发布失败。
+  const imgUrls = (mainUrls && mainUrls.length) ? mainUrls : (skuUrls || []).slice(0, 10);
 
   // 6. 下载主图（剥 _.webp 后缀）
   const imgPaths=[];

@@ -673,6 +673,14 @@ async function renderNewoffer() {
         <div style="flex:1"></div>
         <div style="font-size:12px;color:#94a3b8;max-width:360px">采集结果按 offer 去重入库，新商品标记「待上架」，可勾选一键上架到拼多多。</div>
       </div>
+      <div style="margin-top:12px;padding-top:12px;border-top:1px dashed #eef1f6">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px">
+          <span style="font-size:13px;color:#475569;font-weight:600">⏸ 不更新新品 <span id="newoffer-supplier-badge" style="font-size:12px;color:#ea580c;font-weight:600"></span></span>
+          <button class="btn sm primary" id="newoffer-supplier-save" style="padding:6px 20px">💾 保存设置</button>
+        </div>
+        <div style="font-size:12px;color:#94a3b8;margin-bottom:6px">勾选的供应商采集时自动跳过（定时/手动全部）</div>
+        <div id="newoffer-supplier-status" style="max-height:200px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:4px;background:#fff"></div>
+      </div>
       <div style="margin-top:12px;padding-top:12px;border-top:1px dashed #eef1f6;display:flex;flex-wrap:wrap;gap:12px;align-items:center">
         <span style="font-size:13px;color:#475569;font-weight:600">⏰ 定时采集</span>
         <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer">
@@ -750,6 +758,51 @@ async function renderNewoffer() {
   if (defaultPlatId) platFilter.value = defaultPlatId;
   platFilter.addEventListener('change', () => renderShopBox(platFilter.value));
   renderShopBox(defaultPlatId);
+
+  // 供应商不更新新品：列表勾选 + 保存按钮批量执行（复用顶部「供应商（含1688前缀）」数据）
+  function renderSupplierStatus() {
+    const box = $('#newoffer-supplier-status');
+    if (!box) return;
+    const list = withPrefix;
+    const disabled = list.filter(s => s.no_new_offer).length;
+    const badge = $('#newoffer-supplier-badge');
+    if (badge) badge.textContent = disabled ? `（${disabled} 家不更新）` : '';
+    box.innerHTML = list.length
+      ? `<div style="max-height:300px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;padding:4px;background:#fff">
+          ${list.map(s => `<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;padding:6px 10px;border-radius:6px;border-bottom:1px solid #f1f5f9">
+            <input type="checkbox" class="newoffer-no-new" value="${s.id}" ${s.no_new_offer ? 'checked' : ''} style="flex:0 0 auto;width:16px;height:16px;padding:0;margin:0;border-radius:3px;cursor:pointer">
+            <span style="line-height:1.4;word-break:break-all">${esc(s.name)}${s.prefix ? `<span style="color:#94a3b8;font-size:11px">（${esc(s.prefix)}）</span>` : ''}</span>
+          </label>`).join('')}
+        </div>
+        <div style="margin-top:12px;display:flex;gap:10px;align-items:center">
+          <button class="btn sm primary" id="newoffer-supplier-save" style="padding:6px 20px">💾 保存设置</button>
+          <span id="newoffer-supplier-hint" style="font-size:12px;color:#94a3b8"></span>
+        </div>`
+      : '<div style="color:#94a3b8;font-size:12px">暂无供应商</div>';
+    const saveBtn = $('#newoffer-supplier-save');
+    if (saveBtn) saveBtn.addEventListener('click', async () => {
+      const changes = [];
+      $$('.newoffer-no-new').forEach(c => {
+        const sid = parseInt(c.value, 10);
+        const flag = c.checked ? 1 : 0;
+        const su = suppliers.find(x => String(x.id) === String(sid));
+        if (su && (su.no_new_offer ? 1 : 0) !== flag) changes.push({ sid, flag });
+      });
+      if (!changes.length) { toast('无变更'); return; }
+      saveBtn.disabled = true; saveBtn.textContent = '保存中…';
+      try {
+        for (const ch of changes) {
+          await api(`/api/catalog/suppliers/${ch.sid}/no-new-offer`, 'POST', { flag: ch.flag });
+          const su = suppliers.find(x => String(x.id) === String(ch.sid));
+          if (su) su.no_new_offer = ch.flag;
+        }
+        toast(`✅ 已保存 ${changes.length} 家供应商状态`);
+        renderSupplierStatus();
+      } catch (e) { toast('保存失败：' + e.message); }
+      saveBtn.disabled = false; saveBtn.textContent = '💾 保存设置';
+    });
+  }
+  renderSupplierStatus();
 
   // 列表渲染（最新在上 + 分页 + 关键词查询）
   let newofferPage = 1;
@@ -4926,35 +4979,35 @@ async function showFreightOrderDetail(key) {
 }
 
 async function showFreightDiffDialog() {
-  let items = [];
-  let latestText = '';
   const overlay = document.createElement('div');
   overlay.className = 'freight-diff-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,.45);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px';
   const box = document.createElement('div');
-  box.style.cssText = 'background:#fff;border-radius:16px;padding:16px;max-width:560px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.22)';
+  box.style.cssText = 'background:#fff;border-radius:16px;padding:16px;max-width:640px;width:100%;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,.22)';
   overlay.appendChild(box);
   document.body.appendChild(overlay);
   overlay.onclick = e => { if (e.target === overlay) overlay.remove(); };
 
+  let items = [];
+  let latestText = '';
+
   box.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
-      <div style="font-size:16px;font-weight:700;color:#17203a">📝 差额记录（差额&gt;5元）</div>
+      <div style="font-size:16px;font-weight:700;color:#17203a">📝 差额记录（整月自动对账）</div>
       <button class="btn xs" onclick="this.closest('.freight-diff-overlay').remove()">✕</button>
     </div>
     <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center">
-      <label style="font-size:13px;color:#4b5677;flex:0 0 auto">发货日期</label>
-      <input type="date" id="diff-date" style="flex:1;padding:6px 8px;border:1px solid #e4e7f1;border-radius:8px;font-size:13px">
+      <label style="font-size:13px;color:#4b5677;flex:0 0 auto">月份</label>
+      <select id="diff-month" style="flex:1;padding:6px 8px;border:1px solid #e4e7f1;border-radius:8px;font-size:13px"></select>
       <button class="btn sm primary" id="diff-load" style="flex:0 0 auto">加载</button>
     </div>
-    <div style="font-size:11px;color:#8894ab;margin-bottom:8px">填「实际重量」自动算运费；差额&gt;0 即算错会标注，&gt;5元的单自动纳入下方文本</div>
-    <div id="diff-list" style="flex:1;overflow-y:auto;min-height:120px;max-height:40vh"></div>
+    <div style="font-size:11px;color:#8894ab;margin-bottom:8px">自动对账「实际运费 vs 报价单标准」；重量 = 账单→推断；「误差值」填元数从差额扣除（偏远附加费等合理误差）</div>
+    <div id="diff-list" style="flex:1;overflow-y:auto;min-height:120px;max-height:46vh"></div>
     <div id="diff-stats" style="margin-top:8px"></div>
     <div id="diff-output" style="margin-top:8px"></div>
   `;
 
-  const defaultDate = catalogCache.serverToday || '';
-  box.querySelector('#diff-date').value = defaultDate;
+  const monthSel = box.querySelector('#diff-month');
   const listEl = box.querySelector('#diff-list');
   const outEl = box.querySelector('#diff-output');
   const statsEl = box.querySelector('#diff-stats');
@@ -4963,125 +5016,103 @@ async function showFreightDiffDialog() {
 
   const recalc = () => {
     const picks = [];
-    let wrongCount = 0, bigCount = 0, wrongSum = 0;
+    let overCount = 0, underCount = 0, overSum = 0, bigCount = 0;
     listEl.querySelectorAll('[data-diff-row]').forEach(row => {
       const i = parseInt(row.dataset.diffRow, 10);
       const it = items[i];
       if (!it) return;
-      const fInp = row.querySelector('[data-diff-f]');
-      const wInp = row.querySelector('[data-diff-w]');
+      const errInp = row.querySelector('[data-diff-err]');
+      const errVal = parseFloat(errInp.value) || 0;
+      const netDiff = strip((it.diff || 0) - errVal);  // 净差额 = 差额 − 误差值
       const dSpan = row.querySelector('[data-diff-d]');
-      const actualFee = parseFloat(fInp.value);
-      const actualWeight = parseFloat(wInp.value);
-      if (!isNaN(actualFee)) {
-        const total = it.total || 0;
-        const diff = total - actualFee;
-        if (diff > 5) {
-          dSpan.textContent = '+' + strip(diff) + '元 ⚠大额';
-          dSpan.style.color = '#dc2626';
-          dSpan.style.fontWeight = '700';
-          picks.push({ it, actualFee, actualWeight });
-          bigCount++; wrongCount++; wrongSum += diff;
-        } else if (diff > 0.005) {
-          dSpan.textContent = '+' + strip(diff) + '元 算错';
-          dSpan.style.color = '#ea580c';
-          dSpan.style.fontWeight = '700';
-          wrongCount++; wrongSum += diff;
-        } else if (diff < -0.005) {
-          dSpan.textContent = strip(diff) + '元 少收';
-          dSpan.style.color = '#16a34a';
-        } else {
-          dSpan.textContent = '相符';
-          dSpan.style.color = '#16a34a';
-        }
+      if (netDiff > 5) {
+        dSpan.textContent = '+' + netDiff + '元 ⚠大额';
+        dSpan.style.color = '#dc2626'; dSpan.style.fontWeight = '700';
+        picks.push({ it, netDiff, errVal });
+        bigCount++; overCount++; overSum += netDiff;
+      } else if (netDiff > 0.005) {
+        dSpan.textContent = '+' + netDiff + '元 多收';
+        dSpan.style.color = '#ea580c'; dSpan.style.fontWeight = '700';
+        overCount++; overSum += netDiff;
+      } else if (netDiff < -0.005) {
+        dSpan.textContent = netDiff + '元 少收';
+        dSpan.style.color = '#16a34a';
+        underCount++;
       } else {
-        dSpan.textContent = '';
+        dSpan.textContent = '相符';
+        dSpan.style.color = '#16a34a';
       }
     });
-    statsEl.innerHTML = wrongCount > 0
-      ? `<div style="font-size:12px;color:#4b5677;padding:8px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px">⚠️ 本日 <b style="color:#ea580c">${wrongCount}</b> 单算错（多收 <b style="color:#ea580c">${strip(wrongSum)}</b> 元），其中 <b style="color:#dc2626">${bigCount}</b> 单差额&gt;5元已纳入文本</div>`
-      : '';
+    statsEl.innerHTML = (overCount || underCount)
+      ? `<div style="font-size:12px;color:#4b5677;padding:8px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px">本月 <b style="color:#ea580c">${overCount}</b> 单多收（合计 <b style="color:#ea580c">${strip(overSum)}</b> 元）· <b style="color:#16a34a">${underCount}</b> 单少收 · 其中 <b style="color:#dc2626">${bigCount}</b> 单差额&gt;5元已纳入文本</div>`
+      : `<div style="font-size:12px;color:#16a34a;padding:8px 10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px">✅ 本月 ${items.length} 单全部相符</div>`;
     if (!picks.length) {
       latestText = '';
       window.__freightDiffText = '';
-      outEl.innerHTML = '<div class="empty">暂无差额&gt;5元的单（填实际运费后自动生成）</div>';
+      outEl.innerHTML = '<div class="empty">暂无差额&gt;5元的单（扣误差值后）</div>';
       return;
     }
     const lines = picks.map(p => {
-      const w = isNaN(p.actualWeight) ? (p.it.weight != null ? p.it.weight : '') : p.actualWeight;
-      return `${p.it.tracking_no}，${p.it.spec}，¥${(p.it.total || 0).toFixed(2)}，${p.it.province} ${p.it.city}，重量${w}，实际运费${strip(p.actualFee)}`;
+      const w = p.it.est_weight != null && Math.abs(p.it.est_weight - p.it.weight) > 0.05
+        ? `${p.it.weight}→${p.it.est_weight}` : (p.it.weight != null ? p.it.weight : '');
+      const errTxt = p.errVal ? `，误差${strip(p.errVal)}` : '';
+      return `${p.it.tracking_no}，${p.it.spec}，标准¥${strip(p.it.standard)}，实际¥${strip(p.it.actual)}，${p.it.province} ${p.it.city}，重量${w}kg${errTxt}，净差额${strip(p.netDiff)}`;
     });
-    const sumTotal = picks.reduce((s, p) => s + (p.it.total || 0), 0);
-    const sumFee = picks.reduce((s, p) => s + p.actualFee, 0);
-    const diffTotal = sumTotal - sumFee;
-    const totalExpr = picks.map(p => strip(p.it.total || 0)).join('+');
-    const feeExpr = picks.map(p => strip(p.actualFee)).join('-');
-    const sumLine = `${totalExpr}=${strip(sumTotal)}-${feeExpr}=${strip(diffTotal)}`;
-    latestText = [...lines, sumLine, `差额${strip(diffTotal)}元`].join('\n');
+    const sumDiff = strip(picks.reduce((s, p) => s + p.netDiff, 0));
+    latestText = [...lines, `差额合计${sumDiff}元`].join('\n');
     window.__freightDiffText = latestText;
     outEl.innerHTML = `
-      <div style="font-size:13px;font-weight:700;color:#1e3a5f;margin-bottom:6px">已纳入 ${picks.length} 单（差额合计 <span style="color:#dc2626">${strip(diffTotal)}元</span>）</div>
+      <div style="font-size:13px;font-weight:700;color:#1e3a5f;margin-bottom:6px">已纳入 ${picks.length} 单（净差额合计 <span style="color:#dc2626">${sumDiff}元</span>）</div>
       <textarea readonly style="width:100%;height:140px;padding:8px;border:1px solid #e4e7f1;border-radius:8px;font-size:12px;line-height:1.6;font-family:monospace;box-sizing:border-box">${esc(latestText)}</textarea>
       <button class="btn primary" style="width:100%;margin-top:8px" onclick="copyToClip(window.__freightDiffText || '', '差额记录')">📋 复制文本</button>
     `;
   };
 
-  const load = async () => {
+  const load = async (month) => {
     window.__freightDiffText = '';
-    const date = box.querySelector('#diff-date').value;
     listEl.innerHTML = '<div class="empty">加载中…</div>';
     outEl.innerHTML = '';
     try {
-      const d = await api('/api/freight/by-date' + (date ? '?date=' + encodeURIComponent(date) : ''));
+      const qs = month ? '?month=' + encodeURIComponent(month) : '';
+      const d = await api('/api/catalog/freight-compare' + qs);
       items = d.items || [];
+      // 填充月份下拉（保留选中）
+      const months = d.months || [];
+      monthSel.innerHTML = '<option value="">全部月份</option>' + months.map(m => `<option value="${m}" ${m === month ? 'selected' : ''}>${m}</option>`).join('');
+      if (!month && months.length) { monthSel.value = months[months.length - 1]; }
     } catch (e) { listEl.innerHTML = '<div class="empty">❌ ' + esc(e.message) + '</div>'; return; }
     if (!items.length) {
-      listEl.innerHTML = '<div class="empty">该日期暂无运费单</div>';
+      listEl.innerHTML = '<div class="empty">该月份暂无对账数据（需匹配订单且有重量）</div>';
       return;
     }
     listEl.innerHTML = items.map((it, i) => {
       const w = it.weight != null ? it.weight : '';
       const est = it.est_weight != null ? it.est_weight : '';
-      const estHint = est !== '' ? ` · 推断 <b style="color:#0ea5e9">${est}kg</b>` : '';
+      const estHint = est !== '' && Math.abs(est - w) > 0.05 ? `→<b style="color:#ea580c">${est}</b>` : '';
+      const diffColor = (it.diff || 0) > 0 ? '#dc2626' : ((it.diff || 0) < 0 ? '#16a34a' : '#94a3b8');
+      const diffTxt = (it.diff || 0) > 0 ? '+' + strip(it.diff) : strip(it.diff);
       return `
-        <div style="border:1px solid #e4e7f1;border-radius:10px;padding:8px 10px;margin-bottom:8px" data-diff-row="${i}">
+        <div style="border:1px solid #e4e7f1;border-radius:10px;padding:8px 10px;margin-bottom:8px${it.big ? ';background:#fff7ed' : ''}" data-diff-row="${i}">
           <div style="font-size:12px;color:#4b5677;line-height:1.5">
             <b style="color:#17203a">${esc(it.tracking_no || '')}</b> · ${esc(it.spec || '')}<br>
-            ¥<b style="color:#dc2626">${(it.total || 0).toFixed(2)}</b> · ${esc(it.province || '')} ${esc(it.city || '')} · 账单重量 ${w}kg${estHint}
+            重量 <b style="color:#0ea5e9">${w}${estHint}kg</b> · 标准 ¥${strip(it.standard)} · 实际 ¥<b style="color:#dc2626">${strip(it.actual)}</b> · 差额 <b style="color:${diffColor}">${diffTxt}</b> · ${esc(it.province || '')} ${esc(it.city || '')}
           </div>
           <div style="display:flex;gap:6px;margin-top:6px;align-items:center;flex-wrap:wrap">
-            <input data-diff-w="${i}" type="number" step="0.01" value="${est}" placeholder="实际重量kg" style="width:96px;padding:5px 6px;border:1px solid #e4e7f1;border-radius:6px;font-size:12px">
-            <input data-diff-f="${i}" type="number" step="0.01" placeholder="实际运费" style="width:96px;padding:5px 6px;border:1px solid #e4e7f1;border-radius:6px;font-size:12px">
+            <input data-diff-err="${i}" type="number" step="0.01" min="0" placeholder="误差值(元)" style="width:96px;padding:5px 6px;border:1px solid #e4e7f1;border-radius:6px;font-size:12px">
             <span data-diff-d="${i}" style="font-size:12px;font-weight:700"></span>
           </div>
         </div>`;
     }).join('');
-    listEl.querySelectorAll('[data-diff-f]').forEach(inp => { inp.oninput = () => recalc(); });
-    listEl.querySelectorAll('[data-diff-w]').forEach(inp => {
-      inp.oninput = async () => {
-        const i = parseInt(inp.dataset.diffW, 10);
-        const it = items[i];
-        const w = parseFloat(inp.value);
-        if (it && !isNaN(w) && w > 0 && (it.province || it.city)) {
-          const fInp = inp.closest('[data-diff-row]').querySelector('[data-diff-f]');
-          try {
-            const c = await api('/api/freight/calc?province=' + encodeURIComponent(it.province || '') + '&city=' + encodeURIComponent(it.city || '') + '&weight=' + w);
-            if (c.ok && c.total != null) fInp.value = c.total;
-          } catch (e) { /* 静默，保留手动填 */ }
-        }
-        recalc();
-      };
-    });
-    // 预填了推断重量的单，自动算一次运费（无需手动触发）
-    listEl.querySelectorAll('[data-diff-w]').forEach(inp => {
-      if (inp.value && parseFloat(inp.value) > 0) inp.oninput();
-    });
+    listEl.querySelectorAll('[data-diff-err]').forEach(inp => { inp.oninput = () => recalc(); });
     recalc();
   };
 
-  box.querySelector('#diff-load').onclick = load;
-  load();
+  box.querySelector('#diff-load').onclick = () => load(monthSel.value);
+  monthSel.onchange = () => load(monthSel.value);
+  // 默认加载最新月份
+  load(monthSel.value || '');
 }
+
 
 function renderFreightPanel(freightEl) {
   const fr = catalogCache.freight;

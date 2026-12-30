@@ -633,5 +633,274 @@
       }
     ],
     "done": false
+  },
+  {
+    "id": "pdd_20261102",
+    "template": "",
+    "title": "推广复盘 2026-11-02",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-02",
+    "checklist": [
+      {
+        "text": "曝光 506 / 点击 46",
+        "done": false
+      },
+      {
+        "text": "花费 75.64 / 交易额 148.66 / 成交 7 单",
+        "done": false
+      },
+      {
+        "text": "整体实际ROI 1.97（保本 2.5）⚠️低于保本",
+        "done": false
+      },
+      {
+        "text": "商品3180709506：曝光506 花费75.64 ROI1.97",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261103",
+    "template": "",
+    "title": "推广复盘 2026-11-03",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-03",
+    "checklist": [
+      {
+        "text": "曝光 995 / 点击 98",
+        "done": false
+      },
+      {
+        "text": "花费 199.48 / 交易额 397.26 / 成交 19 单",
+        "done": false
+      },
+      {
+        "text": "整体实际ROI 1.99（保本 2.5）⚠️低于保本",
+        "done": false
+      },
+      {
+        "text": "商品3180709506：曝光995 花费199.48 ROI1.99",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261106",
+    "template": "",
+    "title": "推广复盘 2026-11-06",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-06",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 14.10 / 交易额 25.90 / 成交 1 单",
+        "done": false
+      },
+      {
+        "text": "整体实际ROI 1.84（保本 2.5）⚠️低于保本",
+        "done": false
+      },
+      {
+        "text": "商品3180709506：曝光0 花费14.10 ROI1.84",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261107",
+    "template": "",
+    "title": "推广复盘 2026-11-07",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-07",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261110",
+    "template": "",
+    "title": "推广复盘 2026-11-10",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-10",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261111",
+    "template": "",
+    "title": "推广复盘 2026-11-11",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-11",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261113",
+    "template": "",
+    "title": "推广复盘 2026-11-13",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-13",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261114",
+    "template": "",
+    "title": "推广复盘 2026-11-14",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-14",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261115",
+    "template": "",
+    "title": "推广复盘 2026-11-15",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-15",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261116",
+    "template": "",
+    "title": "推广复盘 2026-11-16",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-16",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
+  },
+  {
+    "id": "pdd_20261117",
+    "template": "",
+    "title": "推广复盘 2026-11-17",
+    "module": "推广跟踪",
+    "priority": "中",
+    "date": "2026-11-17",
+    "checklist": [
+      {
+        "text": "曝光 0 / 点击 0",
+        "done": false
+      },
+      {
+        "text": "花费 0.00 / 交易额 0.00 / 成交 0 单",
+        "done": false
+      },
+      {
+        "text": "零曝光 1 条：商品31807095",
+        "done": false
+      }
+    ],
+    "done": false
   }
 ]

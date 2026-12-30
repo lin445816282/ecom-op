@@ -2237,6 +2237,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE users ADD COLUMN permissions TEXT DEFAULT '[\"*\"]'")
         # 存量员工账号修正为员工默认权限（仅 admin 保持全权限）
         conn.execute("UPDATE users SET permissions='[\"dashboard\",\"autopublish\",\"publishedgoods\"]' WHERE role='operator'")
+    # shops 表 no_new_offer 列（1=不需要更新新品，新品专区上架时跳过该店铺）
+    _scols = {r[1] for r in conn.execute("PRAGMA table_info(shops)").fetchall()}
+    if "no_new_offer" not in _scols:
+        conn.execute("ALTER TABLE shops ADD COLUMN no_new_offer INTEGER DEFAULT 0")
+    # suppliers 表 no_new_offer 列（1=不需要更新新品，采集时跳过该供应商）
+    _supcols2 = {r[1] for r in conn.execute("PRAGMA table_info(suppliers)").fetchall()}
+    if "no_new_offer" not in _supcols2:
+        conn.execute("ALTER TABLE suppliers ADD COLUMN no_new_offer INTEGER DEFAULT 0")
     conn.commit()
 
 
@@ -2393,6 +2401,22 @@ def rename_platform(platform_id: int, name: str) -> bool:
 def rename_shop(shop_id: int, name: str) -> bool:
     with closing(_conn()) as c:
         c.execute("UPDATE shops SET name=? WHERE id=?", (name, shop_id))
+        c.commit()
+        return c.total_changes > 0
+
+
+def set_shop_no_new_offer(shop_id: int, flag: int) -> bool:
+    """设置店铺「不需要更新新品」状态（1=跳过，0=正常）。"""
+    with closing(_conn()) as c:
+        c.execute("UPDATE shops SET no_new_offer=? WHERE id=?", (1 if flag else 0, shop_id))
+        c.commit()
+        return c.total_changes > 0
+
+
+def set_supplier_no_new_offer(supplier_id: int, flag: int) -> bool:
+    """设置供应商「不需要更新新品」状态（1=跳过，0=正常）。"""
+    with closing(_conn()) as c:
+        c.execute("UPDATE suppliers SET no_new_offer=? WHERE id=?", (1 if flag else 0, supplier_id))
         c.commit()
         return c.total_changes > 0
 

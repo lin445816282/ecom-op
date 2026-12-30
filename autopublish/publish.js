@@ -86,10 +86,11 @@ async function fillByType(c, selector, text){
   // ===== 连接：总是新建干净 tab（关闭残留发布页，避免误复用上一个商品的脏草稿导致规格错乱） =====
   // 注意：连续上架多个商品时，上一个商品的发布页(goods_add/index)还开着，续填会误复用导致规格类型错乱。
   let c = null;
-  // 清理残留发布页：导航走所有 goods_add/index（排除 success 结果页），让下方 getPage 找不到发布页
+  // 清理残留发布页：导航走所有 goods_add/index + goods/category（#2911 教训：goods/category 残留 tab 上
+  // 还留着上一轮上传的主图(9 个 imageBox)，getPage 复用后主图验证 fallback 误判「9张」+ predictCate 异常→下一步不跳转）
   try{
     const _stale = await get(`http://127.0.0.1:${PORT}/json`);
-    for(const _sp of (_stale||[]).filter(t=>t.type==='page' && /goods_add\/index/.test(t.url||''))){
+    for(const _sp of (_stale||[]).filter(t=>t.type==='page' && /goods_add\/index|goods\/category/.test(t.url||''))){
       try{ const _sc=await conn(_sp.webSocketDebuggerUrl); await _sc.send('Page.navigate',{url:'about:blank'}); _sc.ws.close(); log('已清理残留发布页 tab'); }catch(e){}
     }
   }catch(e){}
@@ -188,7 +189,7 @@ async function fillByType(c, selector, text){
       const _kw=_kwCands[_attempt];
       // 类目搜索框需真实键盘输入（Input.insertText）+ Enter 才触发搜索
       // （task_539：native setter 填值 React 不识别 → 搜索不触发 → 结果空 → 匹配失败）
-      const _focus=await ev(c,`(()=>{const inp=document.querySelector('input[placeholder*="分类"]');if(!inp)return 'no';inp.scrollIntoView({block:'center'});inp.click();inp.focus();return 'ok'})()`);
+      const _focus=await ev(c,`(()=>{const inp=document.querySelector('input[placeholder*="分类"]');if(!inp)return 'no';inp.scrollIntoView({block:'center'});inp.click();inp.focus();window.__specInp=inp;return 'ok'})()`);
       if(_focus==='ok'){
         await sleep(300);
         // Ctrl+A 全选清空残留，再真实键盘输入覆盖（连续搜多词时避免旧词残留）
@@ -259,11 +260,15 @@ async function fillByType(c, selector, text){
     let _imgUp=false;
     for(let _ui=0; _ui<4 && !_imgUp; _ui++){
       try{
+        // 先 hover 展开上传菜单（file input 藏在 goodsCarousel_btns display:none 里，不展开 React 静默丢弃上传）
+        const _hp=await ev(c, `(()=>{const e=document.querySelector('[class*="goodsCarousel_originEnter"],[class*="goodsCarousel_uploadImgEnter"]');if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
+        if(_hp && _hp.x){ await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_hp.x,y:_hp.y}); await sleep(1000); }
         const docF=await c.send('DOM.getDocument',{depth:3});
         let qimgF=null;
         // 2026-10 改版：主图 file input 从 uploadImgEnter 迁到 MaterialModalButton（uploadImgEnter 现被视频上传占用）。
-        // 双 selector 兜底自愈：先试新版 MaterialModalButton，找不到再试旧版 uploadImgEnter。
-        for(const _sel of ['[class*="MaterialModalButton"] input[type="file"][accept*="image"]','[class*="uploadImgEnter"] input[type="file"][accept*="image"]']){
+        // 2026-11 改版：再迁到 MmsUiUploadPicVideoButton（accept=image 的 input，父容器 goodsCarousel_btns）。
+        // 多 selector 兜底自愈：先试最新 MmsUiUploadPicVideoButton，找不到再试旧版。
+        for(const _sel of ['[class*="MmsUiUploadPicVideoButton"] input[type="file"][accept*="image"]','[class*="MaterialModalButton"] input[type="file"][accept*="image"]','[class*="uploadImgEnter"] input[type="file"][accept*="image"]']){
           const _q=await c.send('DOM.querySelector',{nodeId:docF.root.nodeId,selector:_sel});
           if(_q && _q.nodeId){ qimgF=_q; break; }
         }
@@ -416,15 +421,20 @@ async function fillByType(c, selector, text){
 
     // ===== 普通店：上传主图（selector 精确指向主图区 + 上传后验证重试）=====
     log('[2/8] 上传主图', cfg.images.length, '张');
-    // 主图区 file input：MaterialModalButton 容器内 accept=image 的 input。
-    // 2026-10 改版：uploadImgEnter 已被视频上传占用（accept=video），主图改用 MaterialModalButton 组件。
-    // 旧 selector 指向视频区 → 主图（轮播图）为空 → 提交被拦「轮播图不能为空」。改为 MaterialModalButton + 验证缩略图数量 + 重试。
-    const _mainImgSel='[class*="MaterialModalButton"] input[type="file"][accept*="image"]';
+    // 主图区 file input：2026-11 改版后为 MmsUiUploadPicVideoButton（accept=image），旧 MaterialModalButton 已失效。
+    const _mainImgSels=['[class*="MmsUiUploadPicVideoButton"] input[type="file"][accept*="image"]','[class*="MaterialModalButton"] input[type="file"][accept*="image"]','[class*="uploadImgEnter"] input[type="file"][accept*="image"]'];
     let _mUp=false;
     for(let _mi=0; _mi<4 && !_mUp; _mi++){
       try{
+        // 先 hover 展开上传菜单（file input 藏在 goodsCarousel_btns display:none 里，不展开 React 静默丢弃上传）
+        const _hp=await ev(c, `(()=>{const e=document.querySelector('[class*="goodsCarousel_originEnter"],[class*="goodsCarousel_uploadImgEnter"]');if(!e)return null;e.scrollIntoView({block:'center'});const r=e.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
+        if(_hp && _hp.x){ await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_hp.x,y:_hp.y}); await sleep(1000); }
         const _doc=await c.send('DOM.getDocument',{depth:3});
-        const _qi=await c.send('DOM.querySelector',{nodeId:_doc.root.nodeId, selector:_mainImgSel});
+        let _qi=null;
+        for(const _msel of _mainImgSels){
+          const _qq=await c.send('DOM.querySelector',{nodeId:_doc.root.nodeId, selector:_msel});
+          if(_qq && _qq.nodeId){ _qi=_qq; break; }
+        }
         if(_qi && _qi.nodeId){
           await c.send('DOM.setFileInputFiles',{nodeId:_qi.nodeId, files:cfg.images.slice(0,10)});
           await sleep(8000);
@@ -458,6 +468,46 @@ async function fillByType(c, selector, text){
 
   // ===== Step 4: 填规格（幂等） =====
   log('[4/8] 填规格');
+  // 删除多余的规格类型：页面默认规格类型数 > config.specs 数时，删掉多余的（从最后一个开始删）
+  // #2916 垃圾桶教训：垃圾桶类目默认 2 个规格类型（款式+颜色），config 只有 1 维（款式），
+  // 不删「颜色」会导致 SKU 表格 2 维、价格库存只填 3/6 失败。
+  {
+    const _pageSpecCnt = await ev(c, `(()=>document.querySelectorAll('input[placeholder^="规格类型"]').length)()`);
+    if(_pageSpecCnt > cfg.specs.length){
+      for(let _d=0; _d < (_pageSpecCnt - cfg.specs.length); _d++){
+        const _delPos = await ev(c, `(()=>{const btns=[...document.querySelectorAll('a')].filter(b=>(b.textContent||'').trim()==='删除规格类型');if(!btns.length)return null;const b=btns[btns.length-1];b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
+        if(_delPos && _delPos.x){
+          await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_delPos.x-30,y:_delPos.y});
+          await sleep(150);
+          await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_delPos.x,y:_delPos.y});
+          await sleep(300);
+          await c.send('Input.dispatchMouseEvent',{type:'mousePressed',x:_delPos.x,y:_delPos.y,button:'left',clickCount:1});
+          await sleep(100);
+          await c.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:_delPos.x,y:_delPos.y,button:'left',clickCount:1});
+          await sleep(1500);
+          // 点确认弹窗的「删除」按钮（#2916：删除规格类型有二次确认弹窗「确认要删除吗」）
+          const _okPos = await ev(c, `(()=>{const b=document.querySelector('[class*="MDL_okBtn"]');if(!b)return null;const r=b.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)};})()`);
+          if(_okPos && _okPos.x){
+            await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_okPos.x,y:_okPos.y});
+            await sleep(200);
+            await c.send('Input.dispatchMouseEvent',{type:'mousePressed',x:_okPos.x,y:_okPos.y,button:'left',clickCount:1});
+            await sleep(80);
+            await c.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:_okPos.x,y:_okPos.y,button:'left',clickCount:1});
+            await sleep(1500);
+            log('  已确认删除规格类型');
+          } else {
+            log('  ⚠️ 未找到确认删除按钮');
+          }
+          log('  删除多余规格类型（第' + (_d+1) + '个）');
+        } else {
+          log('  ⚠️ 未找到「删除规格类型」按钮，跳过删除');
+          break;
+        }
+      }
+      const _afterCnt = await ev(c, `(()=>document.querySelectorAll('input[placeholder^="规格类型"]').length)()`);
+      log('  删除后规格类型数:', _afterCnt, '（config 维度', cfg.specs.length, '）');
+    }
+  }
   // 第一遍：先设置所有规格类型（避免改选规格类型2时清空规格类型1已填的值）
   for(let si=0; si<cfg.specs.length; si++){
     const spec=cfg.specs[si];
@@ -473,15 +523,53 @@ async function fillByType(c, selector, text){
         await ev(c,`(()=>{const btn=[...document.querySelectorAll('button')].find(b=>(b.textContent||'').trim().includes('添加规格类型'));if(btn){btn.scrollIntoView({block:'center'});btn.click();return 'ok';}return 'no'})()`);
         await sleep(2000);
       }
-      // 点 input 打开下拉（对「已填但类型不匹配」也能改选）
+      // 点 input 打开下拉 + 选规格类型（改选需重试：React 受控下拉点击后 value 不立即变）
+      // task_2774 教训：点「款式」返回 ok 但 value 仍是「尺寸」→ SKU 表结构异常 → 价格库存只填 3/6 漏 SKU
+      let selType='no', selVal='';
+      // 先打开下拉 dump 可选规格类型；spec.type 不在其中则 fallback（拼多多按类目限制可选规格类型，AI 可能生成不存在的「款式」等）
       await ev(c,`(()=>{const inp=document.querySelector('input[placeholder="${ph}"]');if(inp){inp.scrollIntoView({block:'center'});inp.click();inp.focus();return 'ok'}return 'no'})()`);
-      await sleep(2000);
-      // 选规格类型（下拉选项：直接找文本匹配的可见叶子，不依赖面板 class —— 不同类目面板 class 名不同）
-      const selType=await ev(c,`(()=>{const items=[...document.querySelectorAll('*')].filter(e=>(e.textContent||'').trim()===${JSON.stringify(spec.type)}&&e.children.length===0&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0);if(items.length){items[items.length-1].click();return 'ok';}return 'no ${spec.type}'})()`);
-      await sleep(1500);
-      // 验证规格类型是否真选上（value 应等于 spec.type）
-      const selVal = await ev(c, `(()=>{const i=document.querySelector('input[placeholder="${ph}"]');return i?i.value:''})()`);
-      log(`  规格类型${si+1}: 设为 ${spec.type} [${selType}, value=${selVal}]`);
+      await sleep(1600);
+      const _availTypes=await ev(c,`(()=>{const items=[...document.querySelectorAll('*')].filter(e=>e.children.length===0&&(e.textContent||'').trim()&&(e.textContent||'').trim().length<=4&&e.getBoundingClientRect().width>=150&&e.getBoundingClientRect().width<=320);return [...new Set(items.map(e=>(e.textContent||'').trim()))];})()`);
+      let _targetType=spec.type;
+      if(_availTypes && _availTypes.length && !_availTypes.includes(spec.type)){
+        const _vals=(spec.values||[]).join(' ');
+        let _fb='';
+        if(/CM|cm|寸|毫米|mm/i.test(_vals)) _fb='尺寸';
+        else if(/kg|克|斤|磅|g/i.test(_vals)) _fb='重量';
+        else if(_availTypes.includes('型号')) _fb='型号';
+        else if(_availTypes.includes('尺码')) _fb='尺码';
+        else _fb=_availTypes[0];
+        if(_fb && _availTypes.includes(_fb)){ _targetType=_fb; log(`  ⚠️ 规格类型「${spec.type}」不在可选列表，改用「${_fb}」`); }
+      }
+      for(let _try=0; _try<5 && selVal!==_targetType; _try++){
+        // 确保下拉打开（第一次点 input 打开；后续若已关则重开）
+        await ev(c,`(()=>{const inp=document.querySelector('input[placeholder="${ph}"]');if(inp){inp.scrollIntoView({block:'center'});inp.click();inp.focus();return 'ok'}return 'no'})()`);
+        await sleep(1600);
+        // 真实鼠标点击目标类型选项（只找下拉浮层宽 150-320 的选项，排除页面左侧窄标签；dispatchEvent 合成事件对 React 受控下拉无效）
+        const _spos=await ev(c,`(()=>{const items=[...document.querySelectorAll('*')].filter(e=>(e.textContent||'').trim()===${JSON.stringify('_TARGET_')}&&e.children.length===0&&e.getBoundingClientRect().width>=150&&e.getBoundingClientRect().width<=320&&e.getBoundingClientRect().height>0);if(!items.length)return null;const el=items[items.length-1];el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();return {x:Math.round(r.x+r.width/2),y:Math.round(r.y+r.height/2)}})()`.replace('_TARGET_', _targetType));
+        if(_spos && _spos.x){
+          await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_spos.x-30,y:_spos.y});
+          await sleep(150);
+          await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_spos.x,y:_spos.y});
+          await sleep(300);
+          await c.send('Input.dispatchMouseEvent',{type:'mousePressed',x:_spos.x,y:_spos.y,button:'left',clickCount:1});
+          await sleep(100);
+          await c.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:_spos.x,y:_spos.y,button:'left',clickCount:1});
+          selType='clicked';
+        } else {
+          selType='no';
+        }
+        await sleep(1300);
+        // 验证 value 是否真变成 targetType
+        selVal = await ev(c, `(()=>{const i=document.querySelector('input[placeholder="${ph}"]');return i?i.value:''})()`);
+        if(selVal !== _targetType && _try < 4) log(`  规格类型${si+1}: 第${_try+1}次设[${_targetType}] value=[${selVal}]，重试…`);
+      }
+      log(`  规格类型${si+1}: 设为 ${_targetType} [${selType}, value=${selVal}]`);
+      if(selVal !== _targetType){
+        log(`  ❌ 规格类型${si+1} 切换失败（仍为 ${selVal}），终止避免 SKU 表错乱漏填`);
+        c.ws.close();
+        process.exit(1);
+      }
     }
   }
   // 第二遍：填所有规格值（幂等：只填空 input）
@@ -490,15 +578,25 @@ async function fillByType(c, selector, text){
     // 填规格值（幂等：只填空 input）
     let filled=0;
     for(const v of spec.values){
-      const f=await ev(c,`(()=>{const inps=[...document.querySelectorAll('input')].filter(i=>!i.value && (/请输入规格名称/.test(i.placeholder||'') || /^自定义/.test(i.placeholder||'')));const inp=inps.sort((a,b)=>b.getBoundingClientRect().y-a.getBoundingClientRect().y)[0];if(!inp)return 'no empty';inp.scrollIntoView({block:'center'});inp.click();inp.focus();return 'ok'})()`);
-      if(f!=='ok'){ log(`  ⚠️ 规格值[${v}] 无空位`); continue; }
+      const f=await ev(c,`(()=>{const inps=[...document.querySelectorAll('input')].filter(i=>!i.value && (/请输入规格名称/.test(i.placeholder||'') || /^自定义/.test(i.placeholder||'')));const inp=inps.sort((a,b)=>b.getBoundingClientRect().y-a.getBoundingClientRect().y)[0];if(!inp)return 'no empty';inp.scrollIntoView({block:'center'});const r=inp.getBoundingClientRect();window.__specInp=inp;return Math.round(r.x+r.width/2)+','+Math.round(r.y+r.height/2);})()`);
+      if(f==='no empty'){ log(`  ⚠️ 规格值[${v}] 无空位`); continue; }
       await sleep(300);
-      await c.send('Input.insertText',{text:v});
+      // 真实鼠标点击 input 获得焦点（#2916：JS click/focus 对垃圾桶类目规格值输入框失效，insertText 填不进去）
+      const _xy=(f||'').split(',');
+      if(_xy.length===2){
+        const _x=parseInt(_xy[0]), _y=parseInt(_xy[1]);
+        await c.send('Input.dispatchMouseEvent',{type:'mouseMoved',x:_x,y:_y});
+        await c.send('Input.dispatchMouseEvent',{type:'mousePressed',x:_x,y:_y,button:'left',clickCount:1});
+        await c.send('Input.dispatchMouseEvent',{type:'mouseReleased',x:_x,y:_y,button:'left',clickCount:1});
+        await sleep(300);
+      }
+      const _cleanV = String(v).replace(/\|/g, '').trim();
+      await c.send('Input.insertText',{text:_cleanV});
       await sleep(250);
       await c.send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
       await c.send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
       // blur 失焦触发规格值标签化 + SKU 表格行生成（task_241 教训：最后一个规格值 Enter 不触发行生成，blur 才触发——实测 blur 后 tr 4→6）
-      await ev(c, `(()=>{const a=document.activeElement;if(a&&a.tagName==='INPUT'){a.blur();return 'blurred'}return 'no active'})()`);
+      await ev(c, `(()=>{const a=document.activeElement;if(a&&a.tagName==='INPUT'){a.blur();}if(window.__specInp&&window.__specInp.blur){window.__specInp.blur();}return 'blurred'})()`);
       await sleep(600);
       filled++;
     }
